@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acme helpdesk</title>
+<style>
+  :root { color-scheme: light dark; --bg: light-dark(#f6f7f5, #161a18); --panel: light-dark(#fff, #1f2522);
+    --text: light-dark(#1c2420, #e6ebe8); --muted: light-dark(#5a6660, #9aa8a1); --line: light-dark(#d9dfdb, #35403a);
+    --accent: light-dark(#1d6b4f, #6fc7a3); --on-accent: light-dark(#fff, #10201a); --stop: light-dark(#b3261e, #ff8a80); }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; background: var(--bg);
+    color: var(--text); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  header, main, form { width: 100%; max-width: 46rem; margin: 0 auto; padding: 1rem; }
+  header { display: flex; align-items: center; justify-content: space-between; }
+  h1 { font-size: 1.15rem; margin: 0; }
+  main { overflow-y: auto; display: flex; flex-direction: column; gap: 1rem; }
+  .intro { color: var(--muted); margin: 0; }
+  .question { align-self: flex-end; max-width: 85%; background: var(--accent); color: var(--on-accent);
+    padding: .6rem .9rem; border-radius: 12px; overflow-wrap: anywhere; }
+  .answer { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .8rem 1rem;
+    overflow-wrap: anywhere; }
+  .answer p { margin: 0; white-space: pre-wrap; }
+  .details { margin: .6rem 0 0; padding: .6rem 0 0; border-top: 1px solid var(--line); list-style: none;
+    font-size: .875rem; color: var(--muted); }
+  .answer audio { width: 100%; margin-top: .6rem; }
+  form { display: flex; gap: .5rem; }
+  input { flex: 1; min-width: 0; padding: .7rem .9rem; font: inherit; color: inherit; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; }
+  button { font: inherit; padding: .6rem 1rem; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--panel); color: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.recording { border-color: var(--stop); color: var(--stop); }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Acme helpdesk</h1>
+  <button type="button" id="reset">New conversation</button>
+</header>
+<main id="log" aria-live="polite">
+  <p class="intro">Ask about HR or IT policy, or about an employee's leave, devices or tickets.
+    For example: "How many leave days does E102 have left?"</p>
+</main>
+<form id="form">
+  <input id="text" aria-label="Your question" placeholder="Type a question" autocomplete="off" maxlength="4000">
+  <button class="primary" id="send">Send</button>
+  <button type="button" id="mic">Speak</button>
+</form>
+<script>
+  const $ = id => document.getElementById(id);
+  const log = $("log"), text = $("text"), send = $("send"), mic = $("mic");
+  let thread = newId(), recorder = null;
+
+  function newId() {
+    const b = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");
+    return b.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5");
+  }
+  function add(tag, className, content, parent = log) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (content) el.textContent = content;
+    parent.append(el);
+    log.scrollTop = log.scrollHeight;
+    return el;
+  }
+  function busy(on) { send.disabled = mic.disabled = $("reset").disabled = on; }
+
+  async function ask(question, url, options) {
+    const bubble = add("div", "question", question);
+    const card = add("div", "answer");
+    const body = add("p", "", "Checking…", card);
+    busy(true);
+    try {
+      const response = await fetch(url, { method: "POST", ...options });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.");
+      bubble.textContent = data.question;
+      body.textContent = data.answer;
+      if (data.sources.length) {
+        const list = add("ul", "details", "", card);
+        for (const s of data.sources) add("li", "", `${s.id}  ${s.document}: ${s.heading} (${s.file})`, list);
+      }
+      if (data.audio) {
+        const player = add("audio", "", "", card);
+        player.controls = true;
+        player.src = "data:audio/wav;base64," + data.audio;
+        player.play().catch(() => {});  // the controls stay if autoplay is blocked
+      }
+    } catch (error) {
+      body.textContent = error.message;
+    }
+    busy(false);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  $("form").addEventListener("submit", event => {
+    event.preventDefault();
+    const question = text.value.trim();
+    if (!question || send.disabled) return;
+    text.value = "";
+    ask(question, "/api/chat", { headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, thread_id: thread }) });
+  });
+
+  mic.addEventListener("click", async () => {
+    if (recorder) { recorder.stop(); return; }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      add("div", "answer", "I can't use the microphone. Allow access for this page, and open it on localhost or HTTPS.");
+      return;
+    }
+    const chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = event => chunks.push(event.data);
+    recorder.onstop = () => {
+      stream.getTracks().forEach(track => track.stop());
+      const blob = new Blob(chunks, { type: recorder.mimeType });
+      recorder = null;
+      mic.textContent = "Speak";
+      mic.classList.remove("recording");
+      const data = new FormData();
+      data.append("audio", blob, "question");
+      data.append("thread_id", thread);
+      ask("Spoken question", "/api/voice", { body: data });
+    };
+    recorder.start();
+    send.disabled = true;
+    mic.textContent = "Stop and ask";
+    mic.classList.add("recording");
+  });
+
+  $("reset").addEventListener("click", () => {
+    thread = newId();
+    log.replaceChildren(log.querySelector(".intro"));
+    text.focus();
+  });
+</script>
+</body>
+</html>
