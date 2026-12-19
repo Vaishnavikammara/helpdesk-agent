@@ -1,0 +1,17 @@
+langgraph==1.3.5
+langchain==1.7.0
+langchain-groq==1.2.1
+langchain-anthropic==1.9.1
+langchain-openai==1.8.11
+langchain-mcp-adapters==0.3.2
+mcp==1.30.0
+psycopg[binary]==3.3.10
+chromadb==1.5.9
+fastapi==0.168.3
+uvicorn==0.58.0
+python-multipart==0.0.37
+python-dotenv==1.2.4
+faster-whisper==1.2.1
+av==16.1.0  # faster-whisper 1.2.1 fails with newer releases
+piper-tts==1.9.2
+pytest==9.2.0
